@@ -3,18 +3,20 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
-from audio import stream_audio
+from audio import SourceType, detect_source, stream_audio
 from transcriber import get_model, transcribe_chunk
 from translator import get_translator, translate
+from vad import get_vad_model, has_speech
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Pre-load models at startup so the first request isn't slow
     print("Loading Whisper model...")
     get_model()
     print("Loading NLLB translation model...")
     get_translator()
+    print("Loading Silero VAD model...")
+    get_vad_model()
     print("All models loaded. Ready.")
     yield
 
@@ -47,10 +49,17 @@ async def translate_stream(websocket: WebSocket):
             await websocket.close()
             return
 
+        source_type = detect_source(source)
         await websocket.send_json({"status": f"Starting pipeline for: {source}"})
 
         async for pcm_chunk in stream_audio(source):
-            # Run transcription in a thread so it doesn't block the event loop
+            if source_type == SourceType.MIC:
+                speech = await asyncio.get_running_loop().run_in_executor(
+                    None, has_speech, pcm_chunk
+                )
+                if not speech:
+                    continue
+
             original = await asyncio.get_running_loop().run_in_executor(
                 None, transcribe_chunk, pcm_chunk
             )

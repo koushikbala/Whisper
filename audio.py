@@ -7,13 +7,19 @@ class SourceType(Enum):
     LOCAL_FILE = "local_file"
     YOUTUBE = "youtube"
     HLS = "hls"
+    PIPEWIRE = "pipewire"
+    MIC = "mic"
 
 
 def detect_source(source: str) -> SourceType:
+    if source == "mic" or source.startswith("mic://"):
+        return SourceType.MIC
+    if source == "pipewire" or source.startswith("pipewire://"):
+        return SourceType.PIPEWIRE
     if source.startswith("http") or source.startswith("https"):
         if "youtube.com" in source or "youtu.be" in source:
             return SourceType.YOUTUBE
-        elif source.endswith(".m3u8"):
+        elif source.endswith(".m3u8") or source.endswith(".mpd"):
             return SourceType.HLS
     return SourceType.LOCAL_FILE
 
@@ -21,26 +27,28 @@ def detect_source(source: str) -> SourceType:
 def build_ffmpeg_cmd(
     source: str, source_type: SourceType, chunk_seconds: int = 3
 ) -> list[str]:
-    """
-    Returns ffmpeg command that outputs raw 16kHz mono PCM to stdout.
-    For YouTube, we pipe yt-dlp output into ffmpeg via stdin.
-    For local files and HLS, ffmpeg reads directly.
-    """
-    ffmpeg_input = "pipe:0" if source_type == SourceType.YOUTUBE else source
+    if source_type == SourceType.PIPEWIRE:
+        device = source.split("://", 1)[1] if "://" in source else "@DEFAULT_MONITOR@"
+        input_args = ["-f", "pulse", "-i", device]
+    elif source_type == SourceType.MIC:
+        device = source.split("://", 1)[1] if "://" in source else "default"
+        input_args = ["-f", "pulse", "-i", device]
+    else:
+        ffmpeg_input = "pipe:0" if source_type == SourceType.YOUTUBE else source
+        input_args = ["-i", ffmpeg_input]
 
     return [
         "ffmpeg",
         "-loglevel",
         "quiet",
-        "-i",
-        ffmpeg_input,
+        *input_args,
         "-f",
-        "s16le",  # raw PCM signed 16-bit little-endian
+        "s16le",
         "-ar",
-        "16000",  # 16kHz sample rate (whisper requirement)
+        "16000",
         "-ac",
-        "1",  # mono
-        "pipe:1",  # output to stdout
+        "1",
+        "pipe:1",
     ]
 
 
@@ -106,8 +114,11 @@ async def stream_audio(source: str, chunk_seconds: int = 3):
 
     try:
         while True:
-            chunk = await ffmpeg_proc.stdout.read(chunk_size)
-            if not chunk:
+            try:
+                chunk = await ffmpeg_proc.stdout.readexactly(chunk_size)
+            except asyncio.IncompleteReadError as e:
+                if e.partial:
+                    yield e.partial
                 break
             yield chunk
     finally:

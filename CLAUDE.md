@@ -19,13 +19,14 @@ External system dependencies: `ffmpeg` and `yt-dlp` must be installed and on `PA
 ### Pipeline
 
 ```
-Client → WebSocket /ws → stream_audio() → transcribe_chunk() → translate() → JSON to client
+Client → WebSocket /ws → stream_audio() → [has_speech()] → transcribe_chunk() → translate() → JSON to client
 ```
 
-1. **`audio.py`** — async generator that shells out to `ffmpeg` (and optionally `yt-dlp` for YouTube) to produce raw 16 kHz mono s16le PCM chunks. Three source types: local file, YouTube URL, HLS `.m3u8`.
-2. **`transcriber.py`** — wraps `faster-whisper` (`base` model, CPU, int8). Converts PCM bytes → float32 numpy, skips near-silent chunks, runs Whisper with VAD filter.
-3. **`translator.py`** — wraps Facebook `nllb-200-distilled-600M` via HuggingFace Transformers. Translates English to Bengali (`bn`) or Hindi (`hi`). Extend `LANG_CODES` to add languages.
-4. **`main.py`** — FastAPI app with a `lifespan` handler that pre-loads both ML models at startup. The `/ws` WebSocket endpoint orchestrates the pipeline, running CPU-bound transcription and translation in a thread executor to avoid blocking the event loop.
+1. **`audio.py`** — async generator that shells out to `ffmpeg` to produce raw 16 kHz mono s16le PCM chunks. Five source types: local file, YouTube URL (via yt-dlp), HLS/DASH (`.m3u8`/`.mpd`), PipeWire loopback (`pipewire` or `pipewire://DEVICE`), microphone (`mic` or `mic://DEVICE`).
+2. **`vad.py`** — Silero-VAD pre-filter used for mic input. `has_speech()` runs before Whisper to skip non-speech chunks. PipeWire loopback skips this (Whisper's built-in VAD handles it).
+3. **`transcriber.py`** — wraps `faster-whisper` (`base` model, CPU, int8). Converts PCM bytes → float32 numpy, skips near-silent chunks, runs Whisper with VAD filter.
+4. **`translator.py`** — wraps Facebook `nllb-200-distilled-600M` via HuggingFace Transformers. Translates English to Bengali (`bn`) or Hindi (`hi`). Extend `LANG_CODES` to add languages.
+5. **`main.py`** — FastAPI app with a `lifespan` handler that pre-loads all three ML models at startup. The `/ws` WebSocket endpoint orchestrates the pipeline, running CPU-bound work in a thread executor to avoid blocking the event loop.
 
 ### Model loading
 
