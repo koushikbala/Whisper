@@ -28,6 +28,7 @@ const SOURCE_OPTIONS: { value: SourceType; label: string; icon: React.ReactNode;
 const LANG_OPTIONS = [
   { value: "hi", label: "Hindi" },
   { value: "bn", label: "Bengali" },
+  { value: "ar", label: "Arabic" },
 ]
 
 function buildSource(type: SourceType, input: string): string {

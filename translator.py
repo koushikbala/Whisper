@@ -6,6 +6,7 @@ NLLB_MODEL = "facebook/nllb-200-distilled-600M"
 LANG_CODES = {
     "bn": "ben_Beng",
     "hi": "hin_Deva",
+    "ar": "arb_Arab",
 }
 
 _tokenizer = None
