@@ -1,14 +1,16 @@
 import * as React from "react"
-import { Mic, Radio, Film, FileVideo, Wifi, WifiOff, Square, Play } from "lucide-react"
+import { Mic, Film, FileVideo, Wifi, WifiOff, Square, Play, List, Video } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import { VideoPlayer } from "@/components/VideoPlayer"
+import { WebcamPlayer } from "@/components/WebcamPlayer"
 import { cn } from "@/lib/utils"
 
-type SourceType = "mic" | "pipewire" | "youtube" | "file" | "hls"
+type SourceType = "mic" | "webcam" | "youtube" | "file"
 type Status = "idle" | "connecting" | "streaming" | "error"
 
 interface TranscriptLine {
@@ -19,10 +21,9 @@ interface TranscriptLine {
 
 const SOURCE_OPTIONS: { value: SourceType; label: string; icon: React.ReactNode; placeholder?: string }[] = [
   { value: "mic", label: "Microphone", icon: <Mic className="size-4" /> },
-  { value: "pipewire", label: "System Audio", icon: <Radio className="size-4" /> },
+  { value: "webcam", label: "Webcam", icon: <Video className="size-4" /> },
   { value: "youtube", label: "YouTube", icon: <Film className="size-4" />, placeholder: "https://youtube.com/watch?v=..." },
   { value: "file", label: "Local File", icon: <FileVideo className="size-4" />, placeholder: "/path/to/file.mp4" },
-  { value: "hls", label: "HLS / DASH", icon: <Radio className="size-4" />, placeholder: "https://example.com/stream.m3u8" },
 ]
 
 const LANG_OPTIONS = [
@@ -32,8 +33,7 @@ const LANG_OPTIONS = [
 ]
 
 function buildSource(type: SourceType, input: string): string {
-  if (type === "mic") return "mic"
-  if (type === "pipewire") return input.trim() ? `pipewire://${input.trim()}` : "pipewire"
+  if (type === "mic" || type === "webcam") return "mic"
   return input.trim()
 }
 
@@ -51,12 +51,32 @@ export default function App() {
   const [status, setStatus] = React.useState<Status>("idle")
   const [statusMsg, setStatusMsg] = React.useState("")
   const [lines, setLines] = React.useState<TranscriptLine[]>([])
+  const [showTranscript, setShowTranscript] = React.useState(false)
   const wsRef = React.useRef<WebSocket | null>(null)
   const bottomRef = React.useRef<HTMLDivElement>(null)
   const counterRef = React.useRef(0)
 
+  // Check if source supports video playback
+  const supportsVideo = sourceType === "youtube" || sourceType === "file" || sourceType === "webcam"
+
+  // Build video URL - for YouTube we need to extract embed URL
+  const getVideoUrl = React.useCallback(() => {
+    if (sourceType === "file") {
+      return sourceInput.trim()
+    }
+    if (sourceType === "youtube") {
+      // Convert YouTube URL to embed URL
+      const url = sourceInput.trim()
+      const videoIdMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/)
+      if (videoIdMatch) {
+        return `https://www.youtube.com/embed/${videoIdMatch[1]}`
+      }
+    }
+    return ""
+  }, [sourceType, sourceInput])
+
   const currentSource = SOURCE_OPTIONS.find((s) => s.value === sourceType)!
-  const needsInput = sourceType !== "mic" && sourceType !== "pipewire"
+  const needsInput = sourceType !== "mic" && sourceType !== "webcam"
   const isRunning = status === "connecting" || status === "streaming"
 
   React.useEffect(() => {
@@ -164,17 +184,6 @@ export default function App() {
             />
           )}
 
-          {/* PipeWire device (optional) */}
-          {sourceType === "pipewire" && (
-            <Input
-              className="min-w-48 flex-1 font-mono text-sm"
-              placeholder="Device (leave blank for default monitor)"
-              value={sourceInput}
-              onChange={(e) => setSourceInput(e.target.value)}
-              disabled={isRunning}
-            />
-          )}
-
           {/* Language */}
           <Select value={targetLang} onValueChange={setTargetLang} disabled={isRunning}>
             <SelectTrigger className="w-32">
@@ -209,34 +218,84 @@ export default function App() {
             {statusMsg}
           </p>
         )}
+
+        {/* View toggle for video sources */}
+        {supportsVideo && isRunning && (
+          <div className="flex items-center gap-2">
+            <Button
+              variant={showTranscript ? "outline" : "default"}
+              size="sm"
+              onClick={() => setShowTranscript(false)}
+              className="gap-1.5"
+            >
+              <Film className="size-3.5" />
+              Video
+            </Button>
+            <Button
+              variant={showTranscript ? "default" : "outline"}
+              size="sm"
+              onClick={() => setShowTranscript(true)}
+              className="gap-1.5"
+            >
+              <List className="size-3.5" />
+              Transcript
+            </Button>
+          </div>
+        )}
       </div>
 
-      {/* Transcript feed */}
-      <ScrollArea className="flex-1">
-        <div className="divide-y divide-border">
-          {lines.length === 0 ? (
-            <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
-              {isRunning ? "Waiting for speech…" : "Press Start to begin"}
-            </div>
-          ) : (
-            lines.map((line) => (
-              <div key={line.id} className="grid grid-cols-2 gap-4 px-6 py-4 transition-colors hover:bg-muted/30">
-                <div>
-                  <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">en</p>
-                  <p className="text-sm leading-relaxed">{line.original}</p>
-                </div>
-                <div>
-                  <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-primary/70">
-                    {targetLang}
-                  </p>
-                  <p className="text-sm leading-relaxed">{line.translated}</p>
-                </div>
-              </div>
-            ))
-          )}
-          <div ref={bottomRef} />
+      {/* Main content area */}
+      {sourceType === "webcam" && isRunning && !showTranscript ? (
+        /* Webcam player with captions */
+        <div className="flex-1 flex flex-col p-4">
+          <WebcamPlayer
+            captions={lines.map((l) => ({ original: l.original, translated: l.translated }))}
+            captionLang={targetLang}
+            onCaptionLangChange={setTargetLang}
+            isStreaming={status === "streaming"}
+            className="flex-1 min-h-0"
+          />
         </div>
-      </ScrollArea>
+      ) : supportsVideo && isRunning && !showTranscript && sourceType !== "webcam" ? (
+        /* Video player with captions */
+        <div className="flex-1 flex flex-col p-4">
+          <VideoPlayer
+            src={getVideoUrl()}
+            captions={lines.map((l) => ({ original: l.original, translated: l.translated }))}
+            captionLang={targetLang}
+            onCaptionLangChange={setTargetLang}
+            sourceType={sourceType as "youtube" | "file"}
+            className="flex-1 min-h-0"
+          />
+        </div>
+      ) : (
+        /* Transcript feed */
+        <ScrollArea className="flex-1">
+          <div className="divide-y divide-border">
+            {lines.length === 0 ? (
+              <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
+                {isRunning ? "Waiting for speech…" : "Press Start to begin"}
+              </div>
+            ) : (
+              lines.map((line) => (
+                <div key={line.id} className="grid grid-cols-2 gap-4 px-6 py-4 transition-colors hover:bg-muted/30">
+                  <div>
+                    <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">en</p>
+                    <p className="text-sm leading-relaxed">{line.original}</p>
+                  </div>
+                  <div>
+                    <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-primary/70">
+                      {targetLang}
+                    </p>
+                    <p className="text-sm leading-relaxed">{line.translated}</p>
+                  </div>
+                </div>
+              ))
+            )}
+            <div ref={bottomRef} />
+          </div>
+        </ScrollArea>
+      )}
     </div>
   )
 }
